@@ -1,10 +1,19 @@
 name: release
 
-# 打 tag（v*）时在三大平台构建桌面安装包并发布到 GitHub Release；也可手动触发只构建不发布。
+# 三种触发方式，都会在三大平台构建桌面安装包：
+# 1) 推 tag（v*）：构建后发布该 tag 的 GitHub Release；
+# 2) 手动触发（默认 publish=true）：构建后直接发布 GitHub Release，tag 取 v + tauri.conf.json 的 version（已存在则更新附件）；
+# 3) 手动触发并取消勾选 publish：只构建，产物作为 Actions artifact 供下载。
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: '构建完成后直接发布 GitHub Release（tag = v + tauri.conf.json 版本号）'
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -18,7 +27,8 @@ jobs:
           - os: windows-latest
             artifact: windows
             bundles: nsis,msi
-          - os: macos-14
+          # GitHub 已于 2026-11-02 下线 macos-14 镜像，改用 macos-15（同为 arm64）
+          - os: macos-15
             artifact: macos
             bundles: app,dmg
             target: universal-apple-darwin
@@ -40,9 +50,9 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      # macos-14 runner 是 arm64：装两个 target 出 universal 包
+      # macos-15 runner 是 arm64：装两个 target 出 universal 包
       - name: macOS 添加 universal 目标
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-15'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
@@ -96,7 +106,7 @@ jobs:
           Compress-Archive -Path "$stage\*" -DestinationPath (Join-Path $out "CSVReader_${ver}_win_x64_portable.zip") -Force
 
       - name: 收集产物（macOS universal）
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-15'
         working-directory: desktop
         run: |
           set -e
@@ -126,20 +136,40 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/')
+    # tag 推送必发布；手动触发按 publish 开关（默认 true）
+    if: github.event_name == 'push' || inputs.publish == true
     needs: build
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: release
           pattern: release-*
           merge-multiple: true
 
+      # 版本号单一来源：desktop/src-tauri/tauri.conf.json；手动触发时由 action 自动创建 v<版本> 的 tag
+      - name: 解析版本与发布 tag
+        id: meta
+        run: |
+          ver=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
+          if [ "${{ github.event_name }}" = "push" ]; then
+            tag="${{ github.ref_name }}"
+          else
+            tag="v${ver}"
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Release: $tag (version $ver)"
+
       - name: 生成 SHA256SUMS.txt
         run: cd release && sha256sum * > SHA256SUMS.txt
 
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: CSV Reader ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           files: release/*
           generate_release_notes: true

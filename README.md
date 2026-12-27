@@ -73,7 +73,7 @@ npm install
 npm run build          # 先构建前端 dist/index.html，再由 Tauri 编译并打当前平台安装包
 ```
 
-三平台安装包由 GitHub Actions 在打 `v*` tag 时自动构建并发布到 Releases，详细方案、签名说明与 CI 见 [PACKAGING.md](PACKAGING.md)。
+三平台安装包由 GitHub Actions 自动构建并发布到 Releases：在 Actions 页面手动触发 `release`（默认直接发布 Release，tag 为 `v` + `tauri.conf.json` 版本号），或推送 `v*` tag（`git tag v1.0.0 && git push origin v1.0.0`）。详细方案、签名说明与 CI 见 [PACKAGING.md](PACKAGING.md)。
 
 ## 保存与编码说明
 

@@ -227,7 +227,7 @@ $env:TAURI_BUNDLER_TOOLS_GITHUB_MIRROR_TEMPLATE='https://gh-proxy.com/https://gi
 
 ## 7. macOS 打包方案
 
-**硬约束：macOS 包必须在 macOS 上构建**（Xcode Command Line Tools + Rust + Node 22），Windows 不能交叉产出 `.app/.dmg`。没有 Mac 时用 GitHub Actions `macos-14` runner（见 §9）。
+**硬约束：macOS 包必须在 macOS 上构建**（Xcode Command Line Tools + Rust + Node 22），Windows 不能交叉产出 `.app/.dmg`。没有 Mac 时用 GitHub Actions `macos-15`（arm64）runner（见 §9；`macos-14` 镜像已于 2026-11-02 被 GitHub 下线，别再使用）。
 
 ```bash
 cd desktop && npm ci
@@ -260,11 +260,14 @@ npx tauri build --target universal-apple-darwin --bundles app,dmg
 
 ## 9. CI 发布流（`.github/workflows/release.yml`）
 
-- 触发：push tag `v*`（自动构建三平台并发布 GitHub Release）；`workflow_dispatch` 手动触发只构建、产物作为 Actions artifact 上传，不发 Release。
-- 矩阵：`windows-latest`（`--bundles nsis,msi`）、`macos-14`（`--target universal-apple-darwin --bundles app,dmg`）、`ubuntu-24.04`（`--bundles deb,appimage`）。
+- 触发方式（都会在三大平台构建）：
+  - push tag `v*`：构建并发布该 tag 的 GitHub Release；
+  - `workflow_dispatch` 手动触发，默认 `publish = true`：构建完成**直接发布 GitHub Release**，tag 自动取 `v` + `tauri.conf.json` 的 `version`（tag 不存在由 `softprops/action-gh-release` 自动创建；已存在则更新 Release 并覆盖附件）；
+  - `workflow_dispatch` 且把 `publish` 取消勾选：只构建，产物作为 Actions artifact 上传，不发 Release。
+- 矩阵：`windows-latest`（`--bundles nsis,msi`）、`macos-15`（`--target universal-apple-darwin --bundles app,dmg`；GitHub 已于 2026-11-02 下线 `macos-14` 镜像，首次用 `macos-14` 时作业直接被取消报 `configuration 'macos-14-arm64-us-default' is not supported`）、`ubuntu-24.04`（`--bundles deb,appimage`）。
 - 流程：`checkout` → `setup-node 22` → `desktop/` 下 `npm ci` → Rust stable（mac 额外 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`）→ `Swatinem/rust-cache@v2` → Linux 装系统依赖 → `node scripts/gen-icons.mjs` 生成图标 → `npx tauri build ...`（beforeBuildCommand 自动生成 `dist/index.html`）→ 各平台把产物改名为 §1 的规范名 → `upload-artifact`。
-- `publish` job（仅 tag）：`download-artifact` 合并 → `sha256sum * > SHA256SUMS.txt` → `softprops/action-gh-release@v2` 上传全部文件并生成 Release notes。
-- 发版步骤：改 `tauri.conf.json` / `desktop/package.json` 的版本号 → 提交 → `git tag v1.x.x && git push origin v1.x.x`。
+- `publish` job（tag 推送或手动触发且 `publish=true`）：`checkout` 读版本 → `download-artifact` 合并 → 生成 `SHA256SUMS.txt` → `softprops/action-gh-release@v2` 上传全部文件（带 `tag_name` / `name` / `target_commitish`）并生成 Release notes。工作流顶层已有 `permissions: contents: write`，使用内置 `GITHUB_TOKEN` 即可建 tag 和 Release，无需额外 Secrets。
+- 发版步骤：改 `tauri.conf.json` / `desktop/package.json` 的版本号 → 提交推送 → 两种方式任选：① Actions 页面手动 Run workflow（默认直接发布）；② `git tag v1.x.x && git push origin v1.x.x`。
 - 首次 Rust 编译 Windows 约 6–10 分钟（后续有缓存会快很多）。
 - 签名相关的 env（Apple 证书等）默认不配置，自用 ad-hoc；workflow 内有注释说明以后如何追加。
 
