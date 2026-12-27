@@ -1,0 +1,20 @@
+{
+  "name": "csv-reader-desktop",
+  "private": true,
+  "version": "1.0.0",
+  "description": "CSV Reader 桌面壳（Tauri 2）构建配置",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/benny502/csv-reader.git"
+  },
+  "scripts": {
+    "build:web": "node ../scripts/build-web.mjs --dist-only",
+    "icons": "node ../scripts/gen-icons.mjs",
+    "dev": "node ../scripts/gen-icons.mjs && tauri dev",
+    "build": "node ../scripts/gen-icons.mjs && tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

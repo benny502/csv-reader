@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="轻量级 CSV 编辑器：自定义分隔符、列排序、搜索筛选、分页浏览、单元格编辑，单文件离线运行，跨平台。">
+<meta name="app-version" content="__APP_VERSION__">
+<title>CSV Reader — 轻量 CSV 编辑器</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%232563eb'/%3E%3Cpath d='M6 8h12M6 12h12M6 16h12M10 8v8' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+/*__STYLE__*/
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand" title="CSV Reader — 本地离线 CSV 编辑器">
+    <svg class="logo" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 7h14M5 12h14M5 17h14M10 7v10" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+    </svg>
+    <span class="brand-name">CSV Reader</span>
+  </div>
+
+  <div class="tb-group">
+    <button id="btnOpen" class="btn primary" title="打开文件（Ctrl+O）">打开</button>
+    <button id="btnNew" class="btn" title="新建 / 粘贴文本">新建</button>
+    <button id="btnSave" class="btn" title="保存（Ctrl+S）" disabled>保存</button>
+    <button id="btnSaveAs" class="btn hide-sm" title="另存为（Ctrl+Shift+S）" disabled>另存为</button>
+  </div>
+
+  <div class="tb-sep hide-sm"></div>
+
+  <div class="tb-group">
+    <label class="field" title="字段分隔符。默认自动在逗号、制表符、分号、竖线中检测">
+      分隔符
+      <select id="delimSelect" class="ctl">
+        <option value="auto">自动检测</option>
+        <option value=",">逗号 ,</option>
+        <option value="\t">制表符 Tab</option>
+        <option value=";">分号 ;</option>
+        <option value="|">竖线 |</option>
+        <option value="custom">自定义…</option>
+      </select>
+    </label>
+    <input id="customDelim" class="ctl custom-delim" type="text" placeholder="如 \t 或 ||" title="自定义分隔符：任意字符或字符串，支持 \t 表示制表符；回车确认" autocomplete="off" spellcheck="false" hidden>
+
+    <label class="field hide-sm" title="文件编码。自动：优先 UTF-8，不合法时回退 GB18030(GBK)">
+      编码
+      <select id="encodingSelect" class="ctl">
+        <option value="auto">自动</option>
+        <option value="utf-8">UTF-8</option>
+        <option value="gb18030">GB18030 / GBK</option>
+        <option value="utf-16le">UTF-16 LE</option>
+        <option value="utf-16be">UTF-16 BE</option>
+        <option value="big5">Big5</option>
+        <option value="shift_jis">Shift_JIS</option>
+        <option value="windows-1252">Windows-1252</option>
+        <option value="euc-kr">EUC-KR</option>
+      </select>
+    </label>
+
+    <label class="chk" title="把第一行当作列名；取消勾选则第一行作为普通数据，列名用 A、B、C…">
+      <input type="checkbox" id="hasHeader" checked> 首行表头
+    </label>
+  </div>
+
+  <div class="spacer"></div>
+
+  <div id="dirtyBadge" class="dirty" hidden title="有未保存的修改">● 未保存</div>
+</header>
+
+<section class="searchbar">
+  <div class="search">
+    <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/>
+      <path d="M20 20l-3.6-3.6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    </svg>
+    <input id="searchInput" type="text" placeholder="搜索所有列…（Ctrl+F）" autocomplete="off" spellcheck="false">
+    <button id="searchClear" class="search-clear" title="清空搜索" hidden>✕</button>
+  </div>
+  <label class="chk" title="区分大小写"><input type="checkbox" id="chkCase"> Aa</label>
+  <label class="chk" title="把搜索内容当作正则表达式"><input type="checkbox" id="chkRegex"> 正则</label>
+  <span id="regexErr" class="regex-err" hidden></span>
+
+  <div class="tb-sep"></div>
+
+  <button id="btnFilters" class="btn" title="按列添加筛选条件（列 / 条件 / 值）">
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 3h12L9.4 8.3V13l-2.8-1.3V8.3L2 3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+    列筛选<span id="filterCount" class="badge" hidden>0</span>
+  </button>
+
+  <div class="spacer"></div>
+
+  <button id="btnUndo" class="btn icon-btn" title="撤销（Ctrl+Z）" disabled>↶ 撤销</button>
+  <button id="btnRedo" class="btn icon-btn" title="重做（Ctrl+Y）" disabled>↷ 重做</button>
+  <button id="btnAddRow" class="btn" title="在数据末尾新增一个空行" disabled>＋ 新增行</button>
+</section>
+
+<section id="filterPanel" class="filter-panel" hidden>
+  <div class="fp-row">
+    <span class="fp-title">列筛选</span>
+    <select id="fpCol" class="ctl" title="选择要筛选的列"></select>
+    <select id="fpOp" class="ctl" title="筛选条件"></select>
+    <input id="fpVal" class="ctl fp-val" type="text" placeholder="筛选值" autocomplete="off" spellcheck="false">
+    <button id="fpAdd" class="btn primary">添加条件</button>
+    <span class="hint hide-sm">多个条件同时满足（AND），并与搜索框关键字叠加</span>
+    <div class="spacer"></div>
+    <button id="fpClose" class="btn icon-btn" title="收起筛选面板">收起</button>
+  </div>
+  <div id="fpList" class="fp-list"></div>
+</section>
+
+<div id="chips" class="chips" hidden></div>
+
+<main id="tablewrap" class="tablewrap">
+  <table id="grid" hidden>
+    <thead id="thead"></thead>
+    <tbody id="tbody"></tbody>
+  </table>
+
+  <div id="empty" class="empty">
+    <div class="empty-card">
+      <svg class="empty-ico" viewBox="0 0 64 64" aria-hidden="true">
+        <rect x="8" y="12" width="48" height="40" rx="7" fill="none" stroke="currentColor" stroke-width="2.6"/>
+        <path d="M8 23h48M8 34h48M8 45h48M24 12v40" stroke="currentColor" stroke-width="2.2" opacity=".55"/>
+        <path d="M33 30l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <h2>拖入 CSV 文件开始</h2>
+      <p>自定义分隔符 · 按列排序 · 搜索与筛选 · 单元格编辑 · 分页浏览<br>文件只在本机浏览器中打开和处理，不会上传到任何地方。</p>
+      <div class="empty-actions">
+        <button id="btnOpen2" class="btn primary">打开文件</button>
+        <button id="btnNew2" class="btn">新建 / 粘贴文本</button>
+      </div>
+      <p class="empty-tip">也可以把文件直接拖到窗口任意位置 · Chrome / Edge 下保存可直接写回原文件</p>
+    </div>
+  </div>
+</main>
+
+<footer class="statusbar">
+  <div id="fileInfo" class="file-info">未打开文件</div>
+  <div class="spacer"></div>
+  <div id="stats" class="stats"></div>
+  <div id="pager" class="pager" hidden>
+    <label class="field" title="每页显示的行数">每页
+      <select id="pageSize" class="ctl sm">
+        <option value="50">50</option>
+        <option value="100">100</option>
+        <option value="200" selected>200</option>
+        <option value="500">500</option>
+        <option value="1000">1000</option>
+        <option value="5000">5000</option>
+      </select>
+    </label>
+    <button id="pgFirst" class="pg-btn" title="首页">«</button>
+    <button id="pgPrev" class="pg-btn" title="上一页">‹</button>
+    <span class="pg-pos">第 <input id="pgInput" class="pg-input" type="text" inputmode="numeric" value="1" title="输入页码后按回车跳转"> / <span id="pgTotal">1</span> 页</span>
+    <button id="pgNext" class="pg-btn" title="下一页">›</button>
+    <button id="pgLast" class="pg-btn" title="末页">»</button>
+  </div>
+</footer>
+
+<div id="dropOverlay" class="drop-overlay" hidden><div class="drop-box">松开鼠标以打开文件</div></div>
+
+<div id="busy" class="busy" hidden>
+  <div class="busy-card">
+    <div id="busyText" class="busy-text">加载中…</div>
+    <div id="busyBar" class="busy-bar"><div id="busyFill" class="busy-fill"></div></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<div id="modalNew" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>新建 / 粘贴文本</h3>
+      <button id="modalClose" class="btn icon-btn" title="关闭">✕</button>
+    </div>
+    <p class="modal-desc">粘贴 CSV / TSV 文本（例如从 Excel 或表格软件复制的单元格），作为新数据开始编辑。分隔符与编码按工具栏当前设置自动识别。</p>
+    <textarea id="pasteArea" spellcheck="false" placeholder="在这里粘贴文本…"></textarea>
+    <div class="modal-foot">
+      <span class="hint">载入后可继续修改并“另存为”下载为 CSV 文件</span>
+      <div class="spacer"></div>
+      <button id="modalCancel" class="btn">取消</button>
+      <button id="modalOk" class="btn primary">载入</button>
+    </div>
+  </div>
+</div>
+
+<input type="file" id="fileInput" hidden>
+
+<script>
+/*__HOST__*/
+</script>
+<script>
+/*__CORE__*/
+</script>
+<script>
+/*__APP__*/
+</script>
+</body>
+</html>

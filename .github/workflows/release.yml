@@ -1,0 +1,145 @@
+name: release
+
+# 打 tag（v*）时在三大平台构建桌面安装包并发布到 GitHub Release；也可手动触发只构建不发布。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: windows
+            bundles: nsis,msi
+          - os: macos-14
+            artifact: macos
+            bundles: app,dmg
+            target: universal-apple-darwin
+          - os: ubuntu-24.04
+            artifact: linux
+            bundles: deb,appimage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # 安装 @tauri-apps/cli（desktop/package-lock.json 锁定版本，比 cargo install 快很多）
+      - name: 安装 Tauri CLI
+        working-directory: desktop
+        run: npm ci
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # macos-14 runner 是 arm64：装两个 target 出 universal 包
+      - name: macOS 添加 universal 目标
+        if: matrix.os == 'macos-14'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+          key: ${{ matrix.os }}
+
+      - name: Linux 系统依赖（WebKitGTK 4.1 等）
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev patchelf build-essential curl wget file
+
+      # 图标与前端都是脚本生成的（不入库）：先生成图标，beforeBuildCommand 再生成 dist/index.html
+      - name: 生成应用图标
+        run: node scripts/gen-icons.mjs
+
+      # beforeBuildCommand 会先跑 scripts/build-web.mjs 生成 dist/index.html
+      - name: 构建桌面壳
+        working-directory: desktop
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.target }}" ]; then
+            npx tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}"
+          else
+            npx tauri build --bundles "${{ matrix.bundles }}"
+          fi
+        # 说明：自用方案不做代码签名/公证。
+        # Windows 安装包未签名，首次运行 SmartScreen 可能提示「仍要运行」。
+        # macOS 用 tauri.conf.json 里的 signingIdentity "-" 做 ad-hoc 签名，
+        # 从浏览器下载后首次打开需右键 → 打开（或 `xattr -dr com.apple.quarantine "/Applications/CSV Reader.app"`）。
+        # 若以后要正式签名，在 macOS 构建步骤的 env 里补 APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD /
+        # APPLE_SIGNING_IDENTITY / APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID，并去掉 signingIdentity "-"。
+
+      - name: 收集产物（Windows）
+        if: matrix.os == 'windows-latest'
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          $ver = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $out = Join-Path $PWD '..\release'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item "src-tauri\target\release\bundle\nsis\*setup.exe" (Join-Path $out "CSVReader_${ver}_win_x64_setup.exe")
+          Copy-Item "src-tauri\target\release\bundle\msi\*.msi" (Join-Path $out "CSVReader_${ver}_win_x64.msi")
+          $stage = Join-Path $PWD '..\stage\CSVReader'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item "src-tauri\target\release\csv-reader.exe" (Join-Path $stage 'CSVReader.exe')
+          Copy-Item "..\README.md" (Join-Path $stage 'README.md')
+          Compress-Archive -Path "$stage\*" -DestinationPath (Join-Path $out "CSVReader_${ver}_win_x64_portable.zip") -Force
+
+      - name: 收集产物（macOS universal）
+        if: matrix.os == 'macos-14'
+        working-directory: desktop
+        run: |
+          set -e
+          ver=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          out="$PWD/../release"
+          mkdir -p "$out"
+          base="src-tauri/target/universal-apple-darwin/release/bundle"
+          cp "$base"/dmg/*.dmg "$out/CSVReader_${ver}_mac_universal.dmg"
+          ditto -c -k --keepParent "$base/macos/CSV Reader.app" "$out/CSVReader_${ver}_mac_universal.app.zip"
+
+      - name: 收集产物（Linux）
+        if: matrix.os == 'ubuntu-24.04'
+        working-directory: desktop
+        run: |
+          set -e
+          ver=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          out="$PWD/../release"
+          mkdir -p "$out"
+          base="src-tauri/target/release/bundle"
+          cp "$base"/appimage/*.AppImage "$out/CSVReader_${ver}_linux_x86_64.AppImage"
+          cp "$base"/deb/*.deb "$out/CSVReader_${ver}_linux_amd64.deb"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.artifact }}
+          path: release/*
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          pattern: release-*
+          merge-multiple: true
+
+      - name: 生成 SHA256SUMS.txt
+        run: cd release && sha256sum * > SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true

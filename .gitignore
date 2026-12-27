@@ -1,0 +1,20 @@
+# 构建产物
+/dist/
+/release/
+/desktop/src-tauri/target/
+/desktop/src-tauri/gen/
+/desktop/src-tauri/.cargo/
+/test/tmp/
+/test/fixtures/
+
+# 由脚本生成的二进制素材（build / 测试前自动重新生成）
+/desktop/app-icon.png
+/desktop/src-tauri/icons/
+
+# 依赖
+node_modules/
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+*.log
