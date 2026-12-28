@@ -152,7 +152,7 @@ Reader/
 ```jsonc
 {
   "productName": "CSV Reader",
-  "version": "1.0.0",                         // 版本号单一来源；build-web.mjs 注入 HTML
+  "version": "1.1.0",                         // 版本号单一来源；build-web.mjs 注入 HTML
   "identifier": "com.benny.csvreader",
   "build": {
     "beforeBuildCommand": "node ../scripts/build-web.mjs --dist-only",   // 相对 desktop/

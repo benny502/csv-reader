@@ -1,6 +1,6 @@
 [package]
 name = "csv-reader"
-version = "1.0.0"
+version = "1.1.0"
 description = "CSV Reader — 轻量级离线 CSV 编辑器（Tauri 2 桌面壳）"
 authors = ["Benny"]
 license = "MIT"
