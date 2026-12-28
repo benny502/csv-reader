@@ -69,6 +69,11 @@
   <div id="dirtyBadge" class="dirty" hidden title="有未保存的修改">● 未保存</div>
 </header>
 
+<nav id="tabbar" class="tabbar" hidden aria-label="已打开的文件">
+  <div id="tabList" class="tab-list" role="tablist"></div>
+  <button id="btnNewTab" class="tab-new" title="新建标签页（Ctrl+T）" aria-label="新建标签页">＋</button>
+</nav>
+
 <section class="searchbar">
   <div class="search">
     <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true">
@@ -126,12 +131,12 @@
         <path d="M33 30l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
       <h2>拖入 CSV 文件开始</h2>
-      <p>自定义分隔符 · 按列排序 · 搜索与筛选 · 单元格编辑 · 分页浏览<br>文件只在本机浏览器中打开和处理，不会上传到任何地方。</p>
+      <p>自定义分隔符 · 按列排序 · 搜索与筛选 · 单元格编辑 · 分页浏览 · 多标签页<br>文件只在本机浏览器中打开和处理，不会上传到任何地方。</p>
       <div class="empty-actions">
         <button id="btnOpen2" class="btn primary">打开文件</button>
         <button id="btnNew2" class="btn">新建 / 粘贴文本</button>
       </div>
-      <p class="empty-tip">也可以把文件直接拖到窗口任意位置 · Chrome / Edge 下保存可直接写回原文件</p>
+      <p class="empty-tip">也可以把文件直接拖到窗口任意位置 · 每个文件在新标签页中打开 · Ctrl+Tab 切换、Ctrl+W 关闭</p>
     </div>
   </div>
 </main>

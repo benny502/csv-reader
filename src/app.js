@@ -41,53 +41,75 @@
   };
 
   /* ---------------------------------------------------------------- *
-   *  State
+   *  State & tabs
+   *   每个标签页拥有独立的文档状态（数据、分隔符/编码、排序、筛选、
+   *   分页、编辑/撤销栈、dirty 标记等）；全局 state 始终指向当前标签页。
    * ---------------------------------------------------------------- */
 
-  var state = {
-    loaded: false,
-    fileName: '',
-    filePath: '',           // 桌面壳下的真实文件路径（浏览器模式为空）
-    fileSize: 0,
-    fileHandle: null,
-    canSavePicker: false,
-    rawBuffer: null,        // original bytes of the opened file (for re-parse)
-    loadedEncoding: 'utf-8',
-    hadBOM: false,
-    eol: '\n',
-    delimiter: ',',
-    rows: [],
-    hasHeader: true,
-    colCount: 0,
-    parseMs: 0,
-    // view state
-    sortSpec: [],
-    filters: [],            // [{ col, op, val }]
-    globalQuery: '',
-    caseSensitive: false,
-    useRegex: false,
-    regexError: '',
-    view: null,             // null = identity (original order), else Int32Array of row indices
-    total: 0,
-    page: 1,
-    pageSize: 200,
-    // edit state
-    dirty: false,
-    editing: null,
-    selected: null,
-    lowerJoin: [],          // per-row lowercase joined cache for case-insensitive search
-    undoStack: [],
-    redoStack: [],
-    schemaVersion: 0,
-    // toolbar memory (for reverting when a re-parse is cancelled)
-    selEnc: 'auto', selDelim: 'auto', selCustom: ''
-  };
+  var canSavePicker = false;
+  var tabs = [];            // [{ id, state, scrollTop }]
+  var activeTabId = 0;
+  var nextTabId = 1;
+
+  function createState(inherit) {
+    return {
+      loaded: false,
+      fileName: '',
+      filePath: '',           // 桌面壳下的真实文件路径（浏览器模式为空）
+      fileSize: 0,
+      fileHandle: null,
+      canSavePicker: canSavePicker,
+      rawBuffer: null,        // original bytes of the opened file (for re-parse)
+      loadedEncoding: 'utf-8',
+      hadBOM: false,
+      eol: '\n',
+      delimiter: ',',
+      rows: [],
+      hasHeader: inherit ? inherit.hasHeader !== false : true,
+      colCount: 0,
+      parseMs: 0,
+      // view state
+      sortSpec: [],
+      filters: [],            // [{ col, op, val }]
+      globalQuery: '',
+      caseSensitive: inherit ? !!inherit.caseSensitive : false,
+      useRegex: inherit ? !!inherit.useRegex : false,
+      regexError: '',
+      view: null,             // null = identity (original order), else Int32Array of row indices
+      total: 0,
+      page: 1,
+      pageSize: inherit ? (inherit.pageSize || 200) : 200,
+      // edit state
+      dirty: false,
+      editing: null,
+      selected: null,
+      lowerJoin: [],          // per-row lowercase joined cache for case-insensitive search
+      undoStack: [],
+      redoStack: [],
+      schemaVersion: 0,
+      // toolbar memory (for reverting when a re-parse is cancelled)
+      selEnc: 'auto', selDelim: 'auto', selCustom: '',
+      // per-tab toolbar modes (restored when switching tabs)
+      encMode: 'auto', delimMode: 'auto', customDelimRaw: ''
+    };
+  }
+
+  var state = createState(null);
 
   var dom = {};
   var loadToken = 0;
   var headerClickSnapshot = null;
   var toastTimer = null;
   var searchTimer = null;
+
+  function findTab(id) {
+    for (var i = 0; i < tabs.length; i++) if (tabs[i].id === id) return tabs[i];
+    return null;
+  }
+  function anyDirty() {
+    for (var i = 0; i < tabs.length; i++) if (tabs[i].state.dirty) return true;
+    return false;
+  }
 
   function hasData() { return state.loaded && state.rows.length > 0; }
   function ds() { return state.hasHeader ? 1 : 0; }
@@ -144,7 +166,8 @@
     state.dirty = !!v;
     dom.dirtyBadge.hidden = !state.dirty;
     updateTitle();
-    if (H.setDirty) H.setDirty(state.dirty);
+    renderTabs();
+    syncHostDirty();
   }
 
   function updateTitle() {
@@ -154,11 +177,175 @@
     if (H.setTitle) H.setTitle(t + 'CSV Reader');
   }
 
-  function confirmDiscardIfDirty() {
-    if (state.dirty && hasData()) {
-      return confirm('当前有未保存的修改，确定要打开新文件并丢弃这些修改吗？');
+  // 只要还有任意标签页未保存，桌面壳关闭窗口时就需要确认
+  function syncHostDirty() {
+    if (H.setDirty) H.setDirty(anyDirty());
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  Tabs
+   * ---------------------------------------------------------------- */
+
+  function renderTabs() {
+    var bar = dom.tabbar, list = dom.tabList;
+    if (!bar || !list) return;
+    bar.hidden = tabs.length === 0;
+    if (!tabs.length) { list.innerHTML = ''; return; }
+    var html = '';
+    for (var i = 0; i < tabs.length; i++) {
+      var t = tabs[i], s = t.state;
+      var active = t.id === activeTabId;
+      var nm = s.loaded ? (s.fileName || '未命名.csv') : '新标签页';
+      var tip = (s.filePath || nm) + (s.dirty ? '（有未保存的修改）' : '');
+      html += '<div class="tab' + (active ? ' active' : '') + (s.dirty ? ' is-dirty' : '') + '" role="tab" aria-selected="' + active +
+        '" data-tab="' + t.id + '" tabindex="' + (active ? '0' : '-1') + '" title="' + escAttr(tip) + '">' +
+        '<span class="tab-dirty" aria-hidden="true">●</span>' +
+        '<span class="tab-name">' + escHtml(nm) + '</span>' +
+        '<button class="tab-close" data-close="' + t.id + '" tabindex="-1" aria-label="关闭 ' + escAttr(nm) + '" title="关闭标签页">✕</button>' +
+        '</div>';
     }
+    list.innerHTML = html;
+    var act = list.querySelector('.tab.active');
+    if (act) {
+      var lr = list.getBoundingClientRect(), ar = act.getBoundingClientRect();
+      if (ar.left < lr.left) list.scrollLeft -= (lr.left - ar.left) + 4;
+      else if (ar.right > lr.right) list.scrollLeft += (ar.right - lr.right) + 4;
+    }
+  }
+
+  // 把当前标签页的工具栏选项同步到 DOM（切换标签页 / 新建标签页后调用）
+  function syncToolbarFromState() {
+    var s = state;
+    dom.encodingSelect.value = s.encMode || 'auto';
+    dom.delimSelect.value = s.delimMode || 'auto';
+    dom.delimSelect.options[0].textContent = (s.delimMode === 'auto' && s.loaded)
+      ? '自动检测（' + delimShort(s.delimiter) + '）' : '自动检测';
+    dom.customDelim.value = s.customDelimRaw || '';
+    dom.customDelim.hidden = (s.delimMode || 'auto') !== 'custom';
+    dom.hasHeader.checked = s.hasHeader !== false;
+    dom.searchInput.value = s.globalQuery || '';
+    dom.searchClear.hidden = !s.globalQuery;
+    dom.chkCase.checked = !!s.caseSensitive;
+    dom.chkRegex.checked = !!s.useRegex;
+    dom.pageSize.value = String(s.pageSize || 200);
+    dom.dirtyBadge.hidden = !s.dirty;
+  }
+
+  // 新建标签页；继承当前标签页的显示偏好（首行表头 / 大小写 / 正则 / 每页行数）
+  function addTab() {
+    flushSearchDebounce();
+    var s = createState(state);
+    var tab = { id: nextTabId++, state: s, scrollTop: 0 };
+    tabs.push(tab);
+    activeTabId = tab.id;
+    state = s;
+    syncToolbarFromState();
+    renderTabs();
+    return tab;
+  }
+
+  function resetToEmptyState(prefs) {
+    activeTabId = 0;
+    state = createState(prefs || null);
+    syncToolbarFromState();
+    renderAll();
+    updateTitle();
+  }
+
+  // 解析失败时静默移除刚建的空标签页，并回到之前的标签页
+  function removeTabQuiet(id, fallbackId) {
+    var idx = -1;
+    for (var i = 0; i < tabs.length; i++) if (tabs[i].id === id) { idx = i; break; }
+    if (idx < 0) return;
+    var tab = tabs[idx];
+    clearTimeout(searchTimer); searchTimer = null;
+    tabs.splice(idx, 1);
+    if (activeTabId === id) {
+      var fb = fallbackId ? findTab(fallbackId) : null;
+      var next = fb || tabs[idx] || tabs[idx - 1] || null;
+      if (next) {
+        activeTabId = next.id;
+        state = next.state;
+        syncToolbarFromState();
+        renderAll();
+        updateTitle();
+        dom.tablewrap.scrollTop = next.scrollTop || 0;
+      } else {
+        resetToEmptyState(tab.state);
+      }
+    }
+    renderTabs();
+    syncHostDirty();
+  }
+
+  // 把尚在防抖等待中的搜索词立即应用到当前标签页
+  function flushSearchDebounce() {
+    if (!searchTimer) return;
+    clearTimeout(searchTimer);
+    searchTimer = null;
+    if (state.loaded && dom.searchInput.value !== state.globalQuery) {
+      state.globalQuery = dom.searchInput.value;
+      computeView();
+      clampPage();
+    }
+  }
+
+  function switchTab(id) {
+    if (!id || id === activeTabId) return;
+    if (dom.busy && !dom.busy.hidden) return; // 加载 / 排序进行中不切换
+    var tab = findTab(id);
+    if (!tab) return;
+    var cur = findTab(activeTabId);
+    if (state.editing) commitEdit();
+    flushSearchDebounce();
+    if (cur) cur.scrollTop = dom.tablewrap.scrollTop;
+    if (state.editing) { state.editing.done = true; state.editing = null; }
+    activeTabId = tab.id;
+    state = tab.state;
+    syncToolbarFromState();
+    renderAll();
+    updateTitle();
+    dom.tablewrap.scrollTop = tab.scrollTop || 0;
+  }
+
+  function closeTab(id, force) {
+    var idx = -1;
+    for (var i = 0; i < tabs.length; i++) if (tabs[i].id === id) { idx = i; break; }
+    if (idx < 0) return false;
+    if (dom.busy && !dom.busy.hidden && id === activeTabId) return false;
+    var tab = tabs[idx], s = tab.state;
+    if (s.editing) { s.editing.done = true; s.editing = null; }
+    if (s.dirty && !force) {
+      var nm = s.fileName || '未命名.csv';
+      if (!confirm('“' + nm + '” 有未保存的修改，关闭标签页将丢弃这些修改。\n确定关闭吗？')) return false;
+    }
+    var wasActive = tab.id === activeTabId;
+    if (wasActive) { clearTimeout(searchTimer); searchTimer = null; }
+    tabs.splice(idx, 1);
+    if (wasActive) {
+      var next = tabs[idx] || tabs[idx - 1] || null; // 优先激活右侧相邻标签
+      if (next) {
+        activeTabId = next.id;
+        state = next.state;
+        syncToolbarFromState();
+        renderAll();
+        updateTitle();
+        dom.tablewrap.scrollTop = next.scrollTop || 0;
+      } else {
+        resetToEmptyState(s);
+      }
+    }
+    renderTabs();
+    syncHostDirty();
     return true;
+  }
+
+  function cycleTab(dir) {
+    if (tabs.length < 2) return;
+    var idx = 0;
+    for (var i = 0; i < tabs.length; i++) if (tabs[i].id === activeTabId) { idx = i; break; }
+    var next = (idx + dir + tabs.length) % tabs.length;
+    switchTab(tabs[next].id);
   }
 
   /* ---------------------------------------------------------------- *
@@ -166,12 +353,24 @@
    * ---------------------------------------------------------------- */
 
   async function requestOpenFile(file, handle) {
-    if (!confirmDiscardIfDirty()) return;
     await openFromFileObject(file, handle || null);
   }
 
-  // 统一的「已有字节」入口：网页版 File、桌面壳路径读取都走这里。
+  // 统一的「已有字节」入口：网页版 File、桌面壳路径读取都走这里。每个文件在新标签页中打开。
   async function openBytes(buf, meta) {
+    // 桌面端：同一路径已在某标签页打开且没有未保存修改时，直接切到该标签页
+    if (meta.path) {
+      for (var i = 0; i < tabs.length; i++) {
+        var ts = tabs[i].state;
+        if (ts.loaded && ts.filePath && ts.filePath === meta.path && !ts.dirty) {
+          hideBusy();
+          switchTab(tabs[i].id);
+          return true;
+        }
+      }
+    }
+    var prevId = activeTabId;
+    var tab = addTab();
     // Fresh file: reset toolbar overrides to auto-detect.
     dom.encodingSelect.value = 'auto';
     dom.delimSelect.value = 'auto';
@@ -183,7 +382,7 @@
     state.fileSize = meta.size != null ? meta.size : (buf.byteLength != null ? buf.byteLength : (buf.length || 0));
     state.fileHandle = meta.handle || null;
     var ok = await resetAndParse();
-    if (!ok) return false;
+    if (!ok) { removeTabQuiet(tab.id, prevId); return false; }
     setDirty(false);
     return true;
   }
@@ -219,7 +418,6 @@
   }
 
   async function openFileDialog() {
-    if (!confirmDiscardIfDirty()) return;
     if (H.isDesktop) {
       var picked;
       try {
@@ -273,10 +471,13 @@
     if (dmode === 'auto') {
       delim = C.detectDelimiter(text);
       dom.delimSelect.options[0].textContent = '自动检测（' + delimShort(delim) + '）';
-    } else if (dmode === 'custom') {
-      delim = C.decodeDelimiterInput(dom.customDelim.value) || ',';
     } else {
-      delim = C.decodeDelimiterInput(dmode) || ',';
+      dom.delimSelect.options[0].textContent = '自动检测';
+      if (dmode === 'custom') {
+        delim = C.decodeDelimiterInput(dom.customDelim.value) || ',';
+      } else {
+        delim = C.decodeDelimiterInput(dmode) || ',';
+      }
     }
     state.delimiter = delim;
     state.eol = C.detectEol(text);
@@ -317,10 +518,13 @@
     state.undoStack = [];
     state.redoStack = [];
     state.schemaVersion++;
-    // remember toolbar choices for cancel-revert
+    // remember toolbar choices for cancel-revert & per-tab restore
     state.selEnc = dom.encodingSelect.value;
     state.selDelim = dom.delimSelect.value;
     state.selCustom = dom.customDelim.value;
+    state.encMode = state.selEnc;
+    state.delimMode = state.selDelim;
+    state.customDelimRaw = state.selCustom;
 
     rebuildColumns();
     computeView();
@@ -346,9 +550,11 @@
     if (ok) setDirty(false);
   }
 
-  // Adopt a text (paste / new / tests) as an untitled dataset.
+  // Adopt a text (paste / new / tests) as an untitled dataset in a new tab.
   async function adoptText(text, name, markDirty) {
     var bytes = encoder.encode(text);
+    var prevId = activeTabId;
+    var tab = addTab();
     dom.encodingSelect.value = 'utf-8';
     dom.delimSelect.value = 'auto';
     dom.customDelim.hidden = true;
@@ -360,6 +566,7 @@
     state.fileHandle = null;
     var ok = await resetAndParse();
     if (ok) setDirty(!!markDirty);
+    else removeTabQuiet(tab.id, prevId);
     return ok;
   }
 
@@ -475,8 +682,9 @@
    * ---------------------------------------------------------------- */
 
   function renderAll() {
+    renderTabs();
     renderHeader();
-    if (!dom.filterPanel.hidden || dom.fpCol.options.length !== state.colCount) renderFilterColOptions();
+    renderFilterColOptions();
     renderChips();
     renderBody();
     renderStats();
@@ -1177,7 +1385,6 @@
   async function newFromModal() {
     var text = dom.pasteArea.value;
     if (!text || text.trim() === '') { toast('没有可载入的内容'); return; }
-    if (state.dirty && hasData() && !confirm('当前有未保存的修改，继续将丢弃它们。确定吗？')) return;
     closeNewModal();
     await adoptText(text, '未命名.csv', true);
   }
@@ -1211,6 +1418,32 @@
     dom.fileInput.addEventListener('change', function () {
       var f = dom.fileInput.files && dom.fileInput.files[0];
       if (f) openFromFileObject(f, null);
+    });
+
+    // --- tabs ---
+    dom.btnNewTab.addEventListener('click', openNewModal);
+    dom.tabList.addEventListener('click', function (e) {
+      var closeBtn = e.target.closest('.tab-close');
+      if (closeBtn) { e.stopPropagation(); closeTab(+closeBtn.dataset.close); return; }
+      var tabEl = e.target.closest('.tab');
+      if (tabEl) switchTab(+tabEl.dataset.tab);
+    });
+    dom.tabList.addEventListener('auxclick', function (e) {
+      if (e.button !== 1) return; // 中键关闭标签页
+      var tabEl = e.target.closest('.tab');
+      if (tabEl) { e.preventDefault(); closeTab(+tabEl.dataset.tab); }
+    });
+    dom.tabList.addEventListener('keydown', function (e) {
+      var tabEl = e.target.closest('.tab');
+      if (!tabEl) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); switchTab(+tabEl.dataset.tab); }
+      else if (e.key === 'Delete') { e.preventDefault(); closeTab(+tabEl.dataset.tab); }
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        cycleTab(e.key === 'ArrowRight' ? 1 : -1);
+        var act = dom.tabList.querySelector('.tab.active');
+        if (act) act.focus();
+      }
     });
 
     // --- delimiter / encoding / header ---
@@ -1254,6 +1487,7 @@
       dom.searchClear.hidden = dom.searchInput.value === '';
       clearTimeout(searchTimer);
       searchTimer = setTimeout(function () {
+        searchTimer = null;
         state.globalQuery = dom.searchInput.value;
         applyViewChange({ keepPage: false }, '搜索中…');
       }, 150);
@@ -1462,7 +1696,7 @@
 
       // --- warn before leaving with unsaved edits ---
       window.addEventListener('beforeunload', function (e) {
-        if (state.dirty) { e.preventDefault(); e.returnValue = ''; }
+        if (anyDirty()) { e.preventDefault(); e.returnValue = ''; }
       });
     }
   }
@@ -1477,6 +1711,9 @@
       if (k === 'o') { e.preventDefault(); openFileDialog(); return; }
       if (k === 's') { e.preventDefault(); save(e.shiftKey); return; }
       if (k === 'f') { e.preventDefault(); dom.searchInput.focus(); dom.searchInput.select(); return; }
+      if (k === 't') { e.preventDefault(); openNewModal(); return; }
+      if (k === 'w' && tabs.length) { e.preventDefault(); closeTab(activeTabId); return; }
+      if (k === 'tab' && tabs.length > 1) { e.preventDefault(); cycleTab(e.shiftKey ? -1 : 1); return; }
       if (k === 'z' && !inField) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if (k === 'y' && !inField) { e.preventDefault(); redo(); return; }
     }
@@ -1504,19 +1741,17 @@
       'filterPanel', 'fpCol', 'fpOp', 'fpVal', 'fpAdd', 'fpClose', 'fpList', 'chips', 'btnUndo', 'btnRedo', 'btnAddRow',
       'thead', 'tbody', 'grid', 'empty', 'tablewrap', 'fileInfo', 'stats', 'pager', 'pageSize', 'pgFirst', 'pgPrev', 'pgInput',
       'pgTotal', 'pgNext', 'pgLast', 'dropOverlay', 'busy', 'busyText', 'busyBar', 'busyFill', 'toast', 'modalNew', 'pasteArea',
-      'modalClose', 'modalCancel', 'modalOk', 'dirtyBadge'];
+      'modalClose', 'modalCancel', 'modalOk', 'dirtyBadge', 'tabbar', 'tabList', 'btnNewTab'];
     for (var i = 0; i < ids.length; i++) dom[ids[i]] = $(ids[i]);
 
     dom.fpOp.innerHTML = C.OPS.map(function (o) {
       return '<option value="' + o.id + '">' + escHtml(o.label) + '</option>';
     }).join('');
-    dom.pageSize.value = String(state.pageSize);
-    dom.hasHeader.checked = state.hasHeader;
-    dom.delimSelect.value = 'auto';
-    dom.encodingSelect.value = 'auto';
-    state.canSavePicker = typeof window.showSaveFilePicker === 'function';
+    canSavePicker = typeof window.showSaveFilePicker === 'function';
+    state.canSavePicker = canSavePicker;
 
     bindEvents();
+    syncToolbarFromState();
     updateFpValState();
     renderAll();
     if (H.isDesktop) initHost();
@@ -1527,7 +1762,6 @@
     if (H.onOpenPath) {
       H.onOpenPath(function (path) {
         if (!path) return;
-        if (!confirmDiscardIfDirty()) return;
         openHostPath(path);
       });
     }
@@ -1542,6 +1776,8 @@
   // Public hook (used by tests / scripting): load text directly.
   window.CsvReaderApp = {
     loadText: function (name, text) { return adoptText(String(text), name || '未命名.csv', false); },
+    switchTab: function (id) { switchTab(+id); },
+    closeTab: function (id) { return closeTab(id == null ? activeTabId : +id); },
     getState: function () {
       return {
         loaded: state.loaded, rows: state.rows, total: state.total, page: state.page, pageSize: state.pageSize,
@@ -1549,7 +1785,15 @@
         delimiter: state.delimiter, eol: state.eol, sortSpec: state.sortSpec.map(function (s) { return { col: s.col, dir: s.dir }; }),
         filters: state.filters.map(function (f) { return { col: f.col, op: f.op, val: f.val }; }),
         dirty: state.dirty, fileName: state.fileName, loadedEncoding: state.loadedEncoding, hadBOM: state.hadBOM,
-        filePath: state.filePath, isDesktop: !!H.isDesktop, hostKind: H.kind || (H.isDesktop ? 'desktop' : 'web')
+        filePath: state.filePath, isDesktop: !!H.isDesktop, hostKind: H.kind || (H.isDesktop ? 'desktop' : 'web'),
+        hasHeader: state.hasHeader, globalQuery: state.globalQuery,
+        tabs: tabs.map(function (t) {
+          return {
+            id: t.id, name: t.state.fileName || '', loaded: t.state.loaded, dirty: t.state.dirty,
+            total: t.state.total, delimiter: t.state.delimiter, active: t.id === activeTabId
+          };
+        }),
+        activeTabId: activeTabId
       };
     },
     serialize: function () { return C.serializeCSV(state.rows, state.delimiter, state.eol); }

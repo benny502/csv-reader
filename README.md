@@ -3,7 +3,7 @@
 单文件、离线、跨平台的 CSV 编辑器：**`CsvReader.html`**（网页版）+ **Tauri 2 桌面壳**（Windows / macOS / Linux 安装包）。
 双击用任意现代浏览器（Chrome / Edge / Firefox / Safari）打开即可，无需安装、无需联网，文件只在本机内存里处理。
 
-目录里其它东西是源码、构建脚本、测试和示例数据；日常只用 `CsvReader.html` 一个文件（约 107 KB），拷到 Windows / macOS / Linux 都能跑。桌面版则在其上补了原生文件对话框、`.csv/.tsv/.tab` 文件关联、单实例、系统拖放与关窗确认，详见 [PACKAGING.md](PACKAGING.md)。
+目录里其它东西是源码、构建脚本、测试和示例数据；日常只用 `CsvReader.html` 一个文件（约 119 KB），拷到 Windows / macOS / Linux 都能跑。桌面版则在其上补了原生文件对话框、`.csv/.tsv/.tab` 文件关联、单实例、系统拖放与关窗确认，详见 [PACKAGING.md](PACKAGING.md)。
 
 > 开源协议：MIT（见 [LICENSE](LICENSE)）。仓库地址：<https://github.com/benny502/csv-reader>
 
@@ -20,6 +20,7 @@
 | 编辑 | 双击单元格编辑（多行内容用 `Shift+Enter` 换行）；`Enter` 提交、`Esc` 取消、`Tab` 提交并跳到下一格；单击选中后 `Delete` 清空、`Ctrl+C` 复制；`＋ 新增行`、行尾 `✕` 删除行；`Ctrl+Z / Ctrl+Y` 撤销/重做（单元格编辑、列名修改、增删行） |
 | 保存 | `保存`（Chrome/Edge：直接写回原文件；其它浏览器：导出下载副本）；`另存为` 可另选路径。输出时自动给含分隔符、引号、换行、首尾空格的字段加引号并转义 `"` |
 | 新建/粘贴 | `新建 / 粘贴文本`：把 CSV/TSV 文本（例如从 Excel 复制的单元格）直接变成可编辑数据，之后可另存为 CSV |
+| 多标签页 | 每个打开的文件（或新建/粘贴内容）各占一个标签页：数据、排序、筛选、搜索、页码、撤销栈互不影响；标签上标出未保存的 `●` 圆点；切换标签时自动恢复该文件的分隔符、编码、表头与搜索设置；关闭未保存的标签页前会确认，鼠标中键也能关闭标签 |
 | 加载体验 | 解析按时间片异步执行并显示进度，不冻结界面；底部状态栏显示文件名、大小、编码、分隔符、行列数、解析耗时 |
 | 跨平台 | 纯原生 HTML/CSS/JS 的单文件，零依赖、零构建产物依赖；跟随系统深色/浅色主题 |
 
@@ -36,7 +37,10 @@
 
 | 快捷键 | 作用 |
 | --- | --- |
-| `Ctrl+O` | 打开文件 |
+| `Ctrl+O` | 打开文件（新标签页） |
+| `Ctrl+T` | 新建标签页（打开粘贴文本弹窗） |
+| `Ctrl+W` | 关闭当前标签页（未保存会确认；桌面版生效） |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | 下一个 / 上一个标签页（桌面版生效） |
 | `Ctrl+S` / `Ctrl+Shift+S` | 保存 / 另存为 |
 | `Ctrl+F` | 聚焦搜索框（`Esc` 清空搜索） |
 | `Ctrl+Z` / `Ctrl+Y`（或 `Ctrl+Shift+Z`） | 撤销 / 重做（焦点不在输入框时） |
@@ -44,7 +48,9 @@
 | 选中单元格后 `Delete` | 清空内容 |
 | 选中单元格后 `Ctrl+C` | 复制该单元格文本 |
 
-也支持把文件直接拖到窗口任意位置打开。有未保存修改时，标题栏和右上角会有提示，关闭/打开新文件前会确认。
+也支持把文件直接拖到窗口任意位置打开。每次打开或拖入新文件都在新标签页中进行，不会覆盖已打开的文件。有未保存修改时，标签页圆点、标题栏和右上角会有提示；关闭未保存的标签页或关闭窗口前会确认。
+
+> 普通浏览器会优先占用 `Ctrl+T` / `Ctrl+W` / `Ctrl+Tab`（对应浏览器自己的标签页操作）；在浏览器里请用标签栏的 `＋` / `✕` 或鼠标中键切换、关闭标签页，桌面版中这几个快捷键由应用自身处理。
 
 ## 桌面版（Windows / macOS / Linux）
 
@@ -60,9 +66,9 @@
 
 - 原生「打开 / 另存为」对话框；`Ctrl+S` 直接原子写回原文件（同目录临时文件 + rename，不损坏原文件）
 - 接管 `.csv` / `.tsv` / `.tab` 双击打开与右键「打开方式」
-- 单实例：再次双击 CSV 复用已开窗口并切到该文件
-- 系统文件拖进窗口直接打开
-- 关闭窗口时若有未保存修改，弹原生确认框
+- 单实例：再次双击 CSV 复用已开窗口，在新标签页中打开（同一路径若已有未修改的标签页则直接切过去）
+- 系统文件拖进窗口直接在新标签页中打开
+- 关闭窗口时若任一标签页有未保存修改，弹原生确认框
 - 保存仍遵守同一编码规则：统一输出 UTF-8（UTF-8 保留原 BOM 状态；GBK/UTF-16 源写 UTF-8 BOM 并在提示里说明）
 
 从源码构建（需要 Rust stable、VS 2022 C++ 桌面开发或 Xcode CLT、Node 22）：
@@ -122,6 +128,7 @@ Reader/
    ├─ cdp.mjs            ← 无依赖的 Edge/Chrome headless CDP 客户端
    ├─ e2e.mjs            ← 网页版端到端测试（22 步）
    ├─ e2e-desktop.mjs    ← 桌面适配层测试（注入模拟 window.__TAURI__，11 步）
+   ├─ e2e-tabs.mjs       ← 多标签页端到端测试（11 步）
    ├─ shots.mjs          ← 截图冒烟（空状态/深色/编辑态/窄屏）
    ├─ make_fixtures.py   ← 生成 fixtures（GBK、UTF-16、TSV、|| 分隔等，生成物不入库）
    └─ fixtures/          ← 测试用样例文件（首次跑测试前执行 python test/make_fixtures.py）
@@ -147,6 +154,9 @@ node test/e2e.mjs
 # 桌面适配层端到端测试（模拟 Tauri 宿主）
 node test/e2e-desktop.mjs
 
+# 多标签页端到端测试
+node test/e2e-tabs.mjs
+
 # 截图冒烟（输出到 test/tmp/）
 node test/shots.mjs
 
@@ -160,4 +170,4 @@ node scripts/gen-icons.mjs
 cd desktop; npm install; npm run build
 ```
 
-测试入口与页面之间另有 `window.CsvReaderApp` 小接口（`loadText(name, text)`、`getState()`、`serialize()`），仅供自动化测试/脚本使用，不影响正常界面操作。
+测试入口与页面之间另有 `window.CsvReaderApp` 小接口（`loadText(name, text)`、`switchTab(id)`、`closeTab(id)`、`getState()`、`serialize()`），仅供自动化测试/脚本使用，不影响正常界面操作。

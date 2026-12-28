@@ -141,6 +141,7 @@ Reader/
 ├─ test/
 │  ├─ e2e.mjs                      # 网页版 E2E（22 步）
 │  ├─ e2e-desktop.mjs              # 桌面适配层 mock E2E（11 步，注入假 window.__TAURI__）
+│  ├─ e2e-tabs.mjs                 # 多标签页 E2E（11 步）
 │  ├─ core.test.cjs / bench.cjs / cdp.mjs / shots.mjs / make_fixtures.py / fixtures/
 ├─ samples/示例数据.csv
 └─ .github/workflows/release.yml   # tag 触发三平台构建 + 发布
@@ -291,9 +292,10 @@ npx tauri build --target universal-apple-darwin --bundles app,dmg
 node --test test/core.test.cjs    # 17/17
 node test/e2e.mjs                 # 22/22（网页版无回归）
 node test/e2e-desktop.mjs         # 11/11（桌面适配层）
+node test/e2e-tabs.mjs            # 11/11（多标签页）
 ```
 
-**真实壳手工检查清单（Windows 本机）**：双击 `.csv` 关联打开 → 标题显示文件名 → 编辑后标题出现 `●` → 关闭弹「未保存」确认（取消不关、确认退出）→ Ctrl+S 写回（另开程序确认内容为 UTF-8）→ 另存为 → 拖文件进窗口 → 第二次双击另一个 CSV 复用同一窗口并打开新文件（单实例）→ 中文路径/中文文件名 → 只读文件保存失败有 toast。
+**真实壳手工检查清单（Windows 本机）**：双击 `.csv` 关联打开 → 标题显示文件名 → 编辑后标题出现 `●` → 关闭弹「未保存」确认（取消不关、确认退出）→ Ctrl+S 写回（另开程序确认内容为 UTF-8）→ 另存为 → 拖文件进窗口（新标签页打开）→ 第二次双击另一个 CSV 复用同一窗口并在新标签页打开、旧标签页内容保留（单实例）→ 关闭有未保存修改的标签页会确认 → 标签切换后各自分隔符/编码/排序/搜索互不影响 → 中文路径/中文文件名 → 只读文件保存失败有 toast。
 
 ---
 
@@ -305,6 +307,7 @@ node test/e2e-desktop.mjs         # 11/11（桌面适配层）
 | 1 | Tauri 壳：commands、拖放、单实例、冷启动队列、关窗确认、图标；Windows 出 NSIS + MSI + portable | 完成（本机编译验证，见 §13） |
 | 2 | CI 三平台构建（mac universal dmg / Linux AppImage+deb / Windows） | workflow 已就绪，推 tag 或手动触发即可出包 |
 | 3 | LICENSE、README、PACKAGING.md、Release 产物命名与校验和 | 完成 |
+| 4 | 多标签页：标签栏、每标签页独立状态/工具栏同步、关闭确认与快捷键 | 完成（e2e-tabs 11/11） |
 
 ---
 
@@ -328,6 +331,7 @@ node test/e2e-desktop.mjs         # 11/11（桌面适配层）
 - `node --test test/core.test.cjs`：17/17 通过。
 - `node test/e2e.mjs`：22/22 通过（网页版无回归）。
 - `node test/e2e-desktop.mjs`：11/11 通过（桌面适配层 mock）。
+- `node test/e2e-tabs.mjs`：11/11 通过（多标签页）。
 - `cargo check`（Rust 1.101.0 / tauri 2.13.1 / tauri-plugin-dialog 2.9.0 / tauri-plugin-single-instance 2.5.5）：通过，无警告。
 - Windows 本机 `npx tauri build`（release + LTO）：编译通过并成功产出全部 Windows 包，已按发布命名整理到 `release/`（不提交，见 `.gitignore`）：
 

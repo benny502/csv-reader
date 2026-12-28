@@ -194,13 +194,16 @@ await step('Save As: native save dialog → path switches; cancel keeps state', 
   assert.equal((await mockInfo()).title, 'saved-as.csv — CSV Reader');
 });
 
-await step('host://open-path event while clean/dirty (confirm no → ignore, confirm yes → load)', async () => {
+await step('host://open-path event opens a new tab; existing dirty tab is preserved', async () => {
   await seedFiles({ 'C:\\data\\drop.csv': 'x,y\n7,8\n' });
   await emitOpen('C:\\data\\drop.csv');
   await waitLoadedName('drop.csv');
   let s = await getState();
   assert.equal(s.total, 1);
   assert.equal(s.filePath, 'C:\\data\\drop.csv');
+  const tabsBefore = s.tabs.length;
+  assert.ok(tabsBefore >= 3);
+  const dropTabId = s.activeTabId;
 
   // 制造脏状态
   const { x, y } = await page.center('#tbody td.cell[data-r="1"][data-c="1"]');
@@ -210,20 +213,31 @@ await step('host://open-path event while clean/dirty (confirm no → ignore, con
   await page.press('Enter');
   await sleep(80);
   assert.equal((await getState()).dirty, true);
+  assert.equal((await mockInfo()).dirty, true);
 
-  await evalJs(`window.confirm = () => false`);
-  await emitOpen('C:\\data\\picked.csv');
-  await sleep(250);
-  s = await getState();
-  assert.equal(s.fileName, 'drop.csv');
-  assert.equal(s.dirty, true);
-
-  await evalJs(`window.confirm = () => true`);
+  // 再次收到打开事件：不弹确认、不丢旧标签页，在新标签页打开
   await emitOpen('C:\\data\\picked.csv');
   await waitLoadedName('picked.csv');
   s = await getState();
   assert.equal(s.filePath, 'C:\\data\\picked.csv');
   assert.equal(s.dirty, false);
+  assert.equal(s.tabs.length, tabsBefore + 1);
+  assert.equal((await mockInfo()).dirty, true); // 旧标签页仍未保存 → 宿主仍标记 dirty
+
+  // 切回 drop.csv 标签：未保存的编辑仍在
+  await evalJs(`document.querySelector('.tab[data-tab="${dropTabId}"]').click()`);
+  await sleep(80);
+  s = await getState();
+  assert.equal(s.fileName, 'drop.csv');
+  assert.equal(s.dirty, true);
+  assert.equal(s.rows[1][1], '777');
+  assert.equal((await mockInfo()).title, '● drop.csv — CSV Reader');
+
+  // 再次打开已打开的同一路径（未修改）→ 复用已有标签页而不是重复打开
+  await emitOpen('C:\\data\\picked.csv');
+  await waitLoadedName('picked.csv');
+  s = await getState();
+  assert.equal(s.tabs.length, tabsBefore + 1);
 });
 
 await step('read error surfaces toast and keeps current document', async () => {
